@@ -2,9 +2,10 @@
  * Interceptor de las rutas declaradas:
  *  - límite del cuerpo por ruta y recepción de archivos multipart (en memoria, con límites);
  *  - validación de entrada con Zod (params, query, body) → req.valid;
- *  - respuesta en el sobre { data, meta } y, fuera de producción, validación ESTRICTA del
- *    contrato de salida: si un controlador devolviera un campo no documentado (p. ej. un hash),
- *    la petición falla y las pruebas lo detectan;
+ *  - respuesta en el sobre { data, meta } y validación ESTRICTA del contrato de salida en TODOS los
+ *    entornos (también en producción): si un controlador devolviera un campo no documentado (p. ej. un
+ *    hash de contraseña), la respuesta no se envía; el cliente recibe un 500 genérico y el registro indica
+ *    la ruta y los campos afectados (nunca sus valores);
  *  - Cache-Control: no-store en respuestas privadas.
  */
 import { type CallHandler, type ExecutionContext, Inject, Injectable, type NestInterceptor } from '@nestjs/common';
@@ -15,6 +16,7 @@ import { from, mergeMap, type Observable } from 'rxjs';
 import type { z } from 'zod';
 import { PayloadTooLargeError, ValidationError } from '../../../domain/errors';
 import { APP_CONFIG, type AppConfig } from '../../../config/configuration';
+import './zod-es';
 import type { AppRequest } from '../http.types';
 import { ROUTE_SPEC, successStatus, type RouteSpec, type UploadSpec } from '../route-spec';
 
@@ -102,10 +104,15 @@ export class ApiInterceptor implements NestInterceptor {
     }
     const r = result as { data: unknown; meta?: unknown };
     const body = r.meta ? { data: r.data, meta: r.meta } : { data: r.data };
-    if (!this.config.isProd && spec.response?.schema) {
+    if (spec.response?.schema) {
       const check = spec.response.schema.safeParse(body);
-      if (!check.success)
-        throw new Error(`Respuesta fuera de contrato en ${spec.method.toUpperCase()} ${spec.path}: ${JSON.stringify(check.error.issues.slice(0, 3))}`);
+      if (!check.success) {
+        // Solo código, ruta del campo y nombres de claves: nunca los valores (podrían ser datos sensibles).
+        const issues = check.error.issues
+          .slice(0, 3)
+          .map((i) => ({ code: i.code, path: i.path.map(String).join('.'), ...('keys' in i ? { keys: i.keys } : {}) }));
+        throw new Error(`Respuesta fuera de contrato en ${spec.method.toUpperCase()} ${spec.path}: ${JSON.stringify(issues)}`);
+      }
     }
     return body;
   }

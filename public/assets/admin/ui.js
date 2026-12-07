@@ -31,10 +31,19 @@ export function toast(message, type = 'ok') {
   setTimeout(() => t.remove(), type === 'error' ? 8000 : 4000);
 }
 
-export function errorMessage(err) {
+/**
+ * Texto del error para un aviso general. Si se pasa el formulario, se omiten los detalles que showFieldErrors() ya
+ * muestra debajo de su campo; nunca se repite un detalle idéntico al mensaje principal.
+ */
+export function errorMessage(err, form) {
   if (!err) return 'Ocurrió un error.';
   if (err.code === 'EDIT_CONFLICT') return `${err.message} (Sus cambios no se guardaron: copie lo que necesite y recargue la página.)`;
-  const extra = err.details?.length ? ' ' + err.details.map((d) => (d.campo ? `${d.campo}: ${d.mensaje}` : d.mensaje)).join(' · ') : '';
+  const shownInField = (d) => {
+    const name = String(d.campo || '').split('.')[0];
+    return Boolean(form && name && form.querySelector(`[name="${CSS.escape(name)}"]`));
+  };
+  const details = (err.details || []).filter((d) => d.mensaje && d.mensaje !== err.message && !shownInField(d));
+  const extra = details.length ? ' ' + details.map((d) => (d.campo ? `${d.campo}: ${d.mensaje}` : d.mensaje)).join(' · ') : '';
   return err.message + extra;
 }
 

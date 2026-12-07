@@ -5,6 +5,8 @@
  *  - Límites sensibles (login, MFA, recuperación, cargas, PQRSD): en PostgreSQL, compartidos
  *    entre instancias, con la IP reducida a un HMAC (no se guarda la IP).
  * El bloqueo por cuenta (5 intentos → 15 min) es independiente y también vive en la BD.
+ * En login y MFA un intento correcto se devuelve al contador (refund): el límite por IP cuenta solo los FALLOS, para no
+ * bloquear a todo un equipo que comparte una IP pública (NAT de la oficina o red móvil) cuando inicia sesión a la vez.
  */
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { TooManyRequestsError } from '../../../domain/errors';
@@ -26,8 +28,9 @@ const MIN = 60_000;
 export const LIMITS: Readonly<Record<RateBucket | 'general' | 'api', Limit>> = {
   general: { windowMs: 15 * MIN, limit: 900, message: 'Ha realizado demasiadas solicitudes. Intente de nuevo en unos minutos.', shared: false },
   api: { windowMs: 15 * MIN, limit: 600, message: 'Demasiadas solicitudes a la API. Intente de nuevo en unos minutos.', shared: false },
-  login: { windowMs: 15 * MIN, limit: 10, message: 'Demasiados intentos de inicio de sesión. Espere 15 minutos.', shared: true },
-  mfa: { windowMs: 15 * MIN, limit: 10, message: 'Demasiados intentos de verificación. Espere 15 minutos.', shared: true },
+  // Solo fallos (los correctos se devuelven). Contra la fuerza bruta sobre UNA cuenta actúa además el bloqueo por cuenta.
+  login: { windowMs: 15 * MIN, limit: 20, message: 'Demasiados intentos fallidos de inicio de sesión desde su red. Espere 15 minutos.', shared: true },
+  mfa: { windowMs: 15 * MIN, limit: 20, message: 'Demasiados intentos de verificación fallidos desde su red. Espere 15 minutos.', shared: true },
   recovery: { windowMs: 60 * MIN, limit: 5, message: 'Demasiadas solicitudes de recuperación. Intente en una hora.', shared: true },
   upload: { windowMs: 60 * MIN, limit: 60, message: 'Demasiadas cargas de archivos en la última hora.', shared: true },
   pqrsd: { windowMs: 60 * MIN, limit: 5, message: 'Ha enviado demasiadas solicitudes en la última hora. Intente más tarde.', shared: true },
@@ -59,11 +62,27 @@ export class RateLimiter {
     return Number(env ?? 10_000);
   }
 
+  private key(bucket: keyof typeof LIMITS, ip: string): string {
+    return `${bucket}:${this.crypto.statsHash('rate-limit', clientId(ip)).slice(0, 24)}`;
+  }
+
+  /**
+   * Devuelve un intento al contador compartido (p. ej. tras un inicio de sesión correcto), para que el límite cuente solo
+   * los fallos. Si la BD no responde no se devuelve nada: el error siempre favorece al límite, nunca al atacante.
+   */
+  async refund(bucket: 'login' | 'mfa', ip: string | null): Promise<void> {
+    try {
+      await this.db.run('UPDATE limites_tasa SET conteo = GREATEST(conteo - 1, 0) WHERE clave = $1 AND reinicia_en > now()', [this.key(bucket, ip ?? '')]);
+    } catch (err) {
+      this.logger.warn(`No se pudo descontar el intento correcto (${(err as Error).message}).`);
+    }
+  }
+
   /** Registra un intento; lanza 429 si se supera el límite. */
   async hit(bucket: keyof typeof LIMITS, ip: string): Promise<RateResult> {
     const def = LIMITS[bucket];
     const limit = this.limitFor(bucket);
-    const key = `${bucket}:${this.crypto.statsHash('rate-limit', clientId(ip)).slice(0, 24)}`;
+    const key = this.key(bucket, ip);
     let count: number;
     let reset: number;
     if (def.shared) {

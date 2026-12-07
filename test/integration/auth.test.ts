@@ -190,6 +190,11 @@ describe('Cierre de sesión y revocación', () => {
     for (const nueva of ['password1234', 'ibague123456', 'qwertyuiop12', 'aaaaaaaaaaaa']) {
       const res = await h.call(a, 'put', '/api/v1/cuenta/password', { actual: PASSWORD, nueva });
       assert.equal(res.status, 422, nueva);
+      // El motivo aparece una sola vez: en el detalle del campo, no repetido en el mensaje general.
+      assert.equal(res.body.error.details.length, 1);
+      assert.equal(res.body.error.details[0].campo, 'nueva');
+      assert.match(res.body.error.details[0].mensaje, /contraseña/);
+      assert.notEqual(res.body.error.message, res.body.error.details[0].mensaje);
     }
   });
 

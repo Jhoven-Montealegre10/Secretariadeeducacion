@@ -39,7 +39,7 @@ permisos, contraseña, segundo factor o al desactivar al usuario.
   de diapositiva como `?version=`). Si otra persona guardó antes: `409` con `code: "EDIT_CONFLICT"` y
   `details.versionActual`; recargue antes de volver a guardar. Sin `version`, el último guardado prevalece (clientes antiguos).
 - **Archivos:** `multipart/form-data` (campos `archivos` para multimedia —hasta 10— y `archivo` para reemplazos y PDF).
-- **Límites:** 600 peticiones/15 min por IP en la API; login 10/15 min; MFA 10/15 min; recuperación 5/h; cargas 60/h; cuerpo JSON 100 KB (páginas 1 MB, noticias 512 KB); imágenes 8 MB, audio 20 MB, PDF 10 MB.
+- **Límites:** 600 peticiones/15 min por IP en la API; login 20 fallos/15 min por IP (los intentos correctos no cuentan) y 5 por cuenta; MFA 20 fallos/15 min; recuperación 5/h; cargas 60/h; cuerpo JSON 100 KB (páginas 1 MB, noticias 512 KB); imágenes 8 MB, audio 20 MB, PDF 10 MB.
 
 ## Operación
 

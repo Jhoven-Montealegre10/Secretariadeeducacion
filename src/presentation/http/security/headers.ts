@@ -41,7 +41,7 @@ export function securityHeaders(isProd: boolean) {
     contentSecurityPolicy: { useDefaults: false, directives: { ...directives(isProd), styleSrc: ["'self'", "'unsafe-inline'"], frameSrc: ["'none'"] } },
   });
   return (req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
     const isDocs = req.path === '/api/docs' || req.path === '/admin/api-docs';
     return (isDocs ? docs : site)(req, res, next);
   };

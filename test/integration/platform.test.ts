@@ -261,6 +261,9 @@ describe('Cabeceras, errores y archivos del servidor', () => {
       assert.match(csp, /frame-ancestors 'none'/);
       assert.equal(res.headers['x-content-type-options'], 'nosniff');
       assert.equal(res.headers['x-powered-by'], undefined);
+      const pp = String(res.headers['permissions-policy']);
+      assert.match(pp, /camera=\(\), microphone=\(\), geolocation=\(\)/);
+      assert.doesNotMatch(pp, /interest-cohort/, 'directiva retirada del estándar (los navegadores advierten en consola)');
     }
   });
 

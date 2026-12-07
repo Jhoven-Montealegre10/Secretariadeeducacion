@@ -31,10 +31,15 @@ import type { PgSessionStore } from '../../src/infrastructure/session/pg-session
 import { configureApp } from '../../src/presentation/http/app.setup';
 
 export const PASSWORD = 'cometa verde sobre el nevado del tolima';
-// Contraseñas de los roles del servidor de PRUEBAS: aleatorias en cada proceso (o las indicadas por el entorno).
-// Los roles son globales del servidor y se les reasigna la contraseña al preparar cada base temporal.
-const APP_PASSWORD = process.env.TEST_DB_APP_PASSWORD ?? crypto.randomBytes(18).toString('base64url');
-const MIGRATOR_PASSWORD = process.env.TEST_DB_MIGRATOR_PASSWORD ?? crypto.randomBytes(18).toString('base64url');
+// Contraseñas de los roles semibague_app y semibague_migrator, que son GLOBALES del servidor de PostgreSQL:
+//  - Con TEST_DB_APP_PASSWORD y TEST_DB_MIGRATOR_PASSWORD la suite usa esas contraseñas y NUNCA las cambia
+//    (sirve para un servidor que también aloja la base de desarrollo).
+//  - Sin ellas se generan aleatorias y se reasignan a los roles, lo que solo se permite en un servidor EXCLUSIVO de
+//    pruebas: si aloja otras bases (p. ej. la de desarrollo), la suite se detiene en lugar de dejarlas sin acceso.
+const FIXED_ROLE_PASSWORDS = Boolean(process.env.TEST_DB_APP_PASSWORD && process.env.TEST_DB_MIGRATOR_PASSWORD);
+const APP_PASSWORD = (FIXED_ROLE_PASSWORDS && process.env.TEST_DB_APP_PASSWORD) || crypto.randomBytes(18).toString('base64url');
+const MIGRATOR_PASSWORD = (FIXED_ROLE_PASSWORDS && process.env.TEST_DB_MIGRATOR_PASSWORD) || crypto.randomBytes(18).toString('base64url');
+const TEST_DB_PATTERN = /^semibague_test_[0-9a-f]+$/;
 
 /**
  * Ruta absoluta de psql: PSQL_PATH, o el primero que exista en directorios fijos de instalación
@@ -109,12 +114,56 @@ function adminUrl(): string {
   return url;
 }
 
+/**
+ * Deja los roles listos para esta corrida sin romper otras aplicaciones del mismo servidor (ver FIXED_ROLE_PASSWORDS).
+ */
+async function prepareRolePasswords(admin: string, dbName: string): Promise<void> {
+  const u = new URL(admin);
+  if (FIXED_ROLE_PASSWORDS) {
+    for (const [user, password] of [
+      ['semibague_app', APP_PASSWORD],
+      ['semibague_migrator', MIGRATOR_PASSWORD],
+    ]) {
+      const c = new Client({ host: u.hostname, port: Number(u.port || 5432), database: dbName, user, password });
+      try {
+        await c.connect();
+      } catch (err) {
+        throw new Error(
+          `TEST_DB_${user === 'semibague_app' ? 'APP' : 'MIGRATOR'}_PASSWORD no permite iniciar sesión como ${user} ` +
+            `(${(err as Error).message}). La suite no cambia contraseñas existentes: use la contraseña actual del rol.`,
+          { cause: err },
+        );
+      } finally {
+        await c.end().catch(() => undefined);
+      }
+    }
+    return;
+  }
+  const c = new Client({ connectionString: admin });
+  await c.connect();
+  try {
+    const others = await c.query<{ datname: string }>("SELECT datname FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' ORDER BY datname");
+    const shared = others.rows.map((r) => r.datname).filter((n) => !TEST_DB_PATTERN.test(n));
+    if (shared.length) {
+      throw new Error(
+        `El servidor de TEST_PG_ADMIN_URL no es exclusivo de pruebas (aloja: ${shared.join(', ')}). Cambiar las ` +
+          'contraseñas de semibague_app y semibague_migrator dejaría esas bases sin acceso. Use un PostgreSQL ' +
+          'exclusivo de pruebas, o defina TEST_DB_APP_PASSWORD y TEST_DB_MIGRATOR_PASSWORD con las contraseñas actuales.',
+      );
+    }
+    await c.query(`ALTER ROLE semibague_app PASSWORD ${c.escapeLiteral(APP_PASSWORD)}`);
+    await c.query(`ALTER ROLE semibague_migrator PASSWORD ${c.escapeLiteral(MIGRATOR_PASSWORD)}`);
+  } finally {
+    await c.end();
+  }
+}
+
 /** Crea una base temporal aislada con roles y migraciones. Devuelve su nombre. */
 export async function provisionDatabase(): Promise<{ dbName: string; env: NodeJS.ProcessEnv }> {
   const admin = adminUrl();
   const dbName = `semibague_test_${crypto.randomBytes(5).toString('hex')}`;
   const u = new URL(admin);
-  // Los roles son globales del servidor: si ya existen se les asigna la contraseña de esta corrida.
+  // El script solo crea los roles si no existen (con las contraseñas de esta corrida); nunca cambia los existentes.
   execFileSync(
     psqlPath(),
     [
@@ -131,11 +180,7 @@ export async function provisionDatabase(): Promise<{ dbName: string; env: NodeJS
     ],
     { stdio: ['ignore', 'ignore', 'inherit'] },
   );
-  const c = new Client({ connectionString: admin });
-  await c.connect();
-  await c.query(`ALTER ROLE semibague_app PASSWORD '${APP_PASSWORD}'`);
-  await c.query(`ALTER ROLE semibague_migrator PASSWORD '${MIGRATOR_PASSWORD}'`);
-  await c.end();
+  await prepareRolePasswords(admin, dbName);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sem-test-'));
   const env: NodeJS.ProcessEnv = {
@@ -164,7 +209,7 @@ export async function provisionDatabase(): Promise<{ dbName: string; env: NodeJS
 }
 
 export async function dropDatabase(dbName: string): Promise<void> {
-  if (!/^semibague_test_[0-9a-f]+$/.test(dbName)) throw new Error('Solo se eliminan bases de prueba');
+  if (!TEST_DB_PATTERN.test(dbName)) throw new Error('Solo se eliminan bases de prueba');
   const c = new Client({ connectionString: adminUrl() });
   await c.connect();
   await c.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);

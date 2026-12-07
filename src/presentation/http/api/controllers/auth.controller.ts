@@ -14,6 +14,7 @@ import { APP_CONFIG, type AppConfig } from '../../../../config/configuration';
 import type { AppRequest } from '../../http.types';
 import { Endpoint } from '../../route-spec';
 import { CsrfService } from '../../security/csrf.service';
+import { RateLimiter } from '../../security/rate-limiter.service';
 import { clientIp, destroy, establish, regenerate, save, valid } from '../../session/session.helpers';
 import * as S from '../schemas/auth.schemas';
 import { Ok } from '../schemas/common';
@@ -30,6 +31,7 @@ export class AuthController {
     private readonly users: UserService,
     private readonly audit: AuditService,
     private readonly csrf: CsrfService,
+    private readonly limiter: RateLimiter,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -82,6 +84,7 @@ export class AuthController {
   async login(@Req() req: AppRequest) {
     const body = valid(req, 'body', S.LoginBody);
     const { userId, authVersion, siguientePaso } = await this.auth.verifyPassword(body.email, body.password, clientIp(req));
+    await this.limiter.refund('login', clientIp(req)); // el límite por IP cuenta solo los fallos
     await regenerate(req);
     req.session.pending = { userId, authVersion, siguientePaso, expiresAt: Date.now() + this.config.session.pendingMfaMs, intentos: 0 };
     const csrfToken = this.csrf.ensureToken(req);
@@ -106,6 +109,7 @@ export class AuthController {
     if (pending.siguientePaso !== 'mfa') throw new UnauthorizedError('Debe configurar el segundo factor.', 'MFA_SETUP_REQUIRED');
     try {
       const { userId, codigosRestantes } = await this.auth.verifySecondFactor(pending.userId, valid(req, 'body', S.MfaVerifyBody), clientIp(req));
+      await this.limiter.refund('mfa', clientIp(req));
       const data = await this.completeLogin(req, userId);
       return { data: { ...data, codigosRestantes } };
     } catch (err) {

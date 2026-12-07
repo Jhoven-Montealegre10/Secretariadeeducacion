@@ -90,10 +90,11 @@
     "typescript-eslint": "8.72.2"
   },
   "overrides": {
-    "minimatch": "11.0.6",
+    "cross-spawn": "7.1.2",
+    "minimatch": "11.0.10",
     "c8": {
       "test-exclude": {
-        "glob": "^14.0.2"
+        "glob": "14.0.7"
       }
     }
   }

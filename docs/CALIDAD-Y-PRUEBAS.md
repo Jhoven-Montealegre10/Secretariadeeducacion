@@ -38,6 +38,23 @@ En Linux y macOS use `npm` en lugar de `npm.cmd` (y `export TEST_PG_ADMIN_URL=..
 del shell, así que funciona igual en PowerShell, cmd y bash. La integración crea y elimina una base temporal
 por archivo de prueba en el servidor indicado, con datos ficticios.
 
+**Contraseñas de los roles en el servidor de pruebas.** Los roles `semibague_app` y `semibague_migrator` son
+globales del servidor PostgreSQL. Por eso:
+
+- En un PostgreSQL **exclusivo de pruebas** (recomendado; es lo que hace la CI) no hay que definir nada: la suite
+  genera contraseñas aleatorias y se las asigna a los roles en cada corrida.
+- Si el mismo servidor aloja también la base de desarrollo (por ejemplo, un único contenedor Docker), defina
+  `TEST_DB_APP_PASSWORD` y `TEST_DB_MIGRATOR_PASSWORD` con las contraseñas **actuales** de esos roles (las de
+  su carpeta de secretos). La suite las usa y **nunca las cambia**, así que la aplicación de desarrollo sigue
+  funcionando después de las pruebas.
+- Si el servidor aloja otras bases y esas variables no están definidas, la suite se detiene con un mensaje
+  explicativo en lugar de cambiar las contraseñas y dejar la aplicación sin acceso.
+
+```bash
+export TEST_DB_APP_PASSWORD="$(cat "$HOME/.semibague-secretos/DB_PASSWORD")"
+export TEST_DB_MIGRATOR_PASSWORD="$(cat "$HOME/.semibague-secretos/DB_MIGRATION_PASSWORD")"
+```
+
 También puede ejecutar las comprobaciones por separado:
 
 ```powershell

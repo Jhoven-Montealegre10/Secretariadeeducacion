@@ -218,3 +218,21 @@ La puerta de calidad de SonarQube Cloud falló con 23 hallazgos y 4,3 % de dupli
 
 Procedimientos en [`SECRETOS.md`](SECRETOS.md). Pendiente de la entidad: elegir y configurar el gestor de secretos
 (Vault, nube o systemd) y programar las rotaciones.
+
+## 11. Informe consolidado de QA y seguridad (2026-12-07)
+
+Una revisión externa con Playwright, pruebas automatizadas y lectura de código encontró seis hallazgos y dos
+observaciones de diseño. Ninguno era crítico explotable. Todos se corrigieron con su prueba:
+
+| ID | Severidad | Hallazgo | Corrección | Verificación |
+|---|---|---|---|---|
+| A-1 | Alta (entorno) | La suite de integración cambiaba las contraseñas de `semibague_app` y `semibague_migrator`, globales del servidor, y dejaba sin acceso la aplicación de desarrollo alojada en el mismo PostgreSQL | Con `TEST_DB_APP_PASSWORD` y `TEST_DB_MIGRATOR_PASSWORD` la suite usa esas contraseñas y **nunca** las cambia (comprueba que inician sesión). Sin ellas solo las reasigna en un servidor exclusivo de pruebas; si hay otras bases, se detiene con un mensaje explicativo | Ejecutado: servidor compartido sin variables → la suite se detiene (código 1) y la base de desarrollo sigue accesible; con variables → 142/142 y la base de desarrollo sigue accesible |
+| A-2 | Media | `cross-spawn` 7.0.6 (vía `argon2 → cross-env`) con tres avisos (solo afectan a Windows) | `overrides`: `cross-spawn` 7.1.2 (contiene las correcciones y mantiene la API y CommonJS). También `minimatch` 11.0.10 y `glob` 14.0.7 para avisos nuevos en dependencias de desarrollo | `npm audit` y `npm audit --omit=dev`: 0 vulnerabilidades; todas las suites pasan (argon2 funciona) |
+| A-3 | Media | Mensajes de validación de Zod en inglés y técnicos ("Too small: expected string…") | `zod-es.ts`: mensajes en español claro para todos los esquemas (respaldo: traducción oficial de Zod). Nunca repiten el valor recibido; los mensajes propios de un esquema tienen prioridad | `mensajes-validacion.test.ts` |
+| A-4 | Baja | El motivo de una contraseña débil aparecía dos veces | El mensaje general es "La contraseña no cumple la política de seguridad." y el motivo va solo en el detalle del campo; el panel no repite en el aviso lo que ya muestra bajo el campo | `auth.test.ts` (mensaje distinto del detalle); E2E |
+| A-5 | Baja | El contrato de salida de la API solo se validaba fuera de producción | Se valida en **todos** los entornos: una respuesta con un campo no documentado (p. ej. un hash) no se envía; el cliente recibe un 500 genérico y el registro indica ruta y campos, nunca valores | `contrato-salida.test.ts` en modo producción; comprobado que falla si se restaura la condición anterior |
+| A-6 | Baja | Directiva `interest-cohort` obsoleta en `Permissions-Policy` (advertencia en la consola) | Eliminada | `platform.test.ts` |
+| O-2 | Diseño | El límite de inicio de sesión por IP contaba también los intentos correctos: una oficina detrás de una misma IP pública podía quedar bloqueada | Los intentos correctos de login y MFA se descuentan: el límite por IP cuenta solo **fallos** (20 cada 15 min). El bloqueo por cuenta (5 fallos → 15 min) no cambia | `rate-limit.test.ts`: 8 inicios correctos sin 429 con límite 5; los fallos siguen bloqueando al sexto; comprobado que falla sin el descuento |
+
+La observación O-1 (la cuenta de aplicación puede borrar usuarios) es intencional: el panel permite eliminar usuarios
+y la autorización se exige en el guard y en el servicio. El mínimo privilegio en la base es por tabla.

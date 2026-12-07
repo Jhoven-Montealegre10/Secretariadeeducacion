@@ -189,7 +189,8 @@ server { listen 80; server_name portal.example.gov.co; return 301 https://$host$
 | Límite de borde, por IP (IPv6 por /64), sobre **toda** petición, antes de sesiones y base de datos | 200 peticiones cada 10 s | `RATE_LIMIT_BURST`, `RATE_LIMIT_WINDOW_SECONDS` |
 | Bloqueo al superarlo | 5 minutos | `RATE_LIMIT_BLOCK_SECONDS` |
 | General / API | 900 / 600 cada 15 min | (código) |
-| Inicio de sesión y MFA | 10 cada 15 min | (código) |
+| Inicio de sesión y MFA, por IP | 20 **fallos** cada 15 min (los intentos correctos no cuentan, para no bloquear a una oficina que comparte IP) | (código) |
+| Inicio de sesión, por cuenta | 5 fallos: cuenta bloqueada 15 min | (código) |
 | Recuperación de acceso | 5 por hora | (código) |
 | PQRSD | 5 por hora | (código) |
 | Cargas de archivos | 60 por hora | (código) |

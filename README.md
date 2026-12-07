@@ -115,6 +115,9 @@ al terminar; nunca usan datos reales.
 
 ```bash
 export TEST_PG_ADMIN_URL="postgres://<usuario>:<clave>@127.0.0.1:5432/postgres"   # servidor de PRUEBAS
+# Solo si ese servidor también aloja la base de desarrollo: las contraseñas actuales de los roles (no se cambian)
+export TEST_DB_APP_PASSWORD="$(cat "$HOME/.semibague-secretos/DB_PASSWORD")"
+export TEST_DB_MIGRATOR_PASSWORD="$(cat "$HOME/.semibague-secretos/DB_MIGRATION_PASSWORD")"
 
 npm run verify            # lint, formato, tipos, compilación, pruebas unitarias y de integración, contrato de la API
 npm run test:e2e          # pruebas en navegador real (Playwright)

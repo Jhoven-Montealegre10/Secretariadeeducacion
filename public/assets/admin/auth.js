@@ -14,8 +14,8 @@ function render(...nodes) {
 function alertBox() {
   return h('div', { class: 'notice notice--error', role: 'alert', hidden: true });
 }
-function showError(box, err) {
-  box.textContent = errorMessage(err);
+function showError(box, err, form) {
+  box.textContent = errorMessage(err, form);
   box.hidden = false;
 }
 
@@ -44,7 +44,7 @@ function loginView() {
           if (data.siguientePaso === 'mfa') mfaView();
           else setupView();
         } catch (e) {
-          showError(err, e);
+          showError(err, e, f);
           showFieldErrors(f, e);
           password.value = '';
           password.focus();
@@ -148,7 +148,7 @@ async function setupView() {
           const { data } = await post('/auth/mfa/activar', { codigo: code.value.trim() });
           recoveryCodesView(data.codigosRecuperacion);
         } catch (e) {
-          showError(err, e);
+          showError(err, e, f);
           showFieldErrors(f, e);
           code.value = '';
         }
@@ -199,7 +199,7 @@ function recoverView() {
             h('button', { class: 'btn btn--primary', onclick: loginView }, 'Volver al ingreso'),
           );
         } catch (e) {
-          showError(err, e);
+          showError(err, e, f);
           showFieldErrors(f, e);
         }
       },
@@ -246,7 +246,7 @@ function resetView() {
             h('a', { class: 'btn btn--primary', href: '/admin/login' }, 'Ingresar'),
           );
         } catch (e) {
-          showError(err, e);
+          showError(err, e, f);
           showFieldErrors(f, e);
         }
       },

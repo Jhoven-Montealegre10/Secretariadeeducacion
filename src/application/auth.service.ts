@@ -58,7 +58,8 @@ export class AuthService {
 
   checkPolicy(password: string, user?: Pick<UserRecord, 'email' | 'nombre'> | null, campo = 'password'): void {
     const error = validarPassword(password, this.strength.evaluate, [user?.email, user?.nombre, user?.email?.split('@')[0]]);
-    if (error) throw new ValidationError(error, [{ campo, mensaje: error }]);
+    // El motivo concreto va solo en el detalle del campo; el mensaje general no lo repite.
+    if (error) throw new ValidationError('La contraseña no cumple la política de seguridad.', [{ campo, mensaje: error }]);
   }
 
   private async issueResetToken(user: UserRecord, ttlMs: number, kind: 'invitacion' | 'recuperacion'): Promise<void> {
