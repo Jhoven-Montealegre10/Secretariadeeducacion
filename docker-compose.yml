@@ -1,0 +1,189 @@
+# Entorno local reproducible del portal.
+#
+# **No es el despliegue de producción** (ver docs/DESPLIEGUE.md). Aquí PostgreSQL y la app
+# corren en contenedores para no instalar nada en el host; en producción la app corre con Node
+# en el host, detrás de Nginx, como servicio de systemd.
+#
+# Levantarlo:
+#   make init
+#
+# Decisiones que reflejan el diseño del proyecto:
+#   - La app arranca como `node` (usuario sin privilegios), no como root.
+#   - Los secretos llegan como archivos montados de solo lectura en /run/secrets; en
+#     producción el arranque FALLA si un secreto viene por variable de entorno.
+#   - Dos cuentas de PostgreSQL: la app (semibague_app) nunca aplica DDL; las migraciones
+#     usan el migrador (semibague_migrator), en un servicio aparte.
+#   - AUTO_MIGRATE=false: las migraciones son un paso explícito (`make migrate`).
+#   - Los puertos se publican SOLO en 127.0.0.1. En un VPS, Docker abre los puertos publicados
+#     saltándose el firewall (ufw): publicarlos en todas las interfaces dejaría PostgreSQL (con la
+#     contraseña de desarrollo) y la app expuestos a Internet. Para ver la app desde otro equipo use
+#     un túnel SSH (`ssh -L 3000:127.0.0.1:3000 usuario@vps`) o, a conciencia, APP_BIND=0.0.0.0.
+
+name: semibague
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      # Solo para el arranque del contenedor en desarrollo/pruebas. Los roles reales los crea
+      # scripts/postgres/01-crear-roles-y-base.sql con las contraseñas de los secretos.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-postgres}
+      POSTGRES_DB: postgres
+    ports:
+      # 5432 del host suele estar ocupado por un PostgreSQL local. Solo en 127.0.0.1 (nunca público).
+      - '127.0.0.1:${DB_PORT_FORWARD:-5433}:5432'
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # `-h 127.0.0.1` fuerza TCP: durante la inicialización PostgreSQL escucha solo por socket
+      # Unix, así que pg_isready sin -h diría "listo" antes de aceptar conexiones de red.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d postgres']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  # Paso de una sola ejecución: crea roles, base y permisos si aún no existen (idempotente).
+  db-init:
+    image: postgres:16-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: 'no'
+    environment:
+      PGPASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-semibague_dev}
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - |
+        set -e
+        echo '· Aprovisionando roles y base…'
+        psql -h db -U postgres -d postgres -q -v ON_ERROR_STOP=1 \
+          -v app_password="$$(cat /run/secrets/DB_PASSWORD)" \
+          -v migrator_password="$$(cat /run/secrets/DB_MIGRATION_PASSWORD)" \
+          -v db_name="$${DB_NAME}" \
+          -f /sql/01-crear-roles-y-base.sql
+        echo '✓ Roles y base listos.'
+    volumes:
+      - ./scripts/postgres:/sql:ro
+      - ./storage/secretos:/run/secrets:ro
+
+  migrate:
+    build:
+      context: .
+      target: runtime
+    image: semibague-portal:local
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    restart: 'no'
+    environment:
+      # En producción es obligatorio `NODE_ENV=production`, que exige secretos por archivo y BD
+      # remota con TLS. En local se usa development para permitir `DB_SSL=disable`.
+      NODE_ENV: development
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_NAME: ${DB_NAME:-semibague_dev}
+      DB_USER: semibague_app
+      DB_MIGRATION_USER: semibague_migrator
+      DB_SSL: disable
+      SECRETS_DIR: /run/secrets
+      STORAGE_DIR: /var/lib/semibague
+    volumes:
+      # Los secretos son de SOLO LECTURA: el entrypoint solo migra, nunca rota claves.
+      - ./storage/secretos:/run/secrets:ro
+      - storage:/var/lib/semibague
+    # El CLI de migraciones se ejecuta con las credenciales del migrador.
+    entrypoint: ['node', 'node_modules/typeorm/cli.js']
+    command: ['migration:run', '-d', 'dist/src/infrastructure/database/migration-cli.js']
+
+  app:
+    build:
+      context: .
+      target: runtime
+    image: semibague-portal:local
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      # Solo en 127.0.0.1 salvo que se defina APP_BIND (ver la nota del encabezado).
+      - '${APP_BIND:-127.0.0.1}:${PORT_FORWARD:-3000}:3000'
+    environment:
+      # Fijo: este compose es un entorno LOCAL. Si se heredara NODE_ENV del shell (p. ej. un
+      # `NODE_ENV=production` exportado), el arranque exigiría HTTPS, TLS en la base y todos los
+      # secretos obligatorios, y el contenedor reiniciaría en bucle.
+      NODE_ENV: development
+      PORT: '3000'
+      HOST: 0.0.0.0
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      # Detrás de un proxy real se define TRUST_PROXY; en local no hay proxy.
+      TRUST_PROXY: '0'
+      AUTO_MIGRATE: 'false'
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_NAME: ${DB_NAME:-semibague_dev}
+      DB_USER: semibague_app
+      DB_MIGRATION_USER: semibague_migrator
+      DB_SSL: disable
+      DB_POOL_MAX: '10'
+      SECRETS_DIR: /run/secrets
+      STORAGE_DIR: /var/lib/semibague
+      MAIL_FROM: ${MAIL_FROM:-Portal SEM Ibagué <no-responder@example.invalid>}
+      # En producción es obligatorio; en este entorno local se permite trabajar sin él.
+      MALWARE_SCAN_COMMAND: ${MALWARE_SCAN_COMMAND:-}
+      PUBLIC_CACHE_TTL_SECONDS: '60'
+      RATE_LIMIT_BURST: '200'
+      API_DOCS_TRY_IT_OUT: 'true'
+      CORS_ORIGINS: ''
+    volumes:
+      - ./storage/secretos:/run/secrets:ro
+      - storage:/var/lib/semibague
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  # Contenedor de herramientas: pruebas, lint, formato y tipos. No se levanta con `up`.
+  # El código se monta desde el host (iteración sin reconstruir) y node_modules vive en el
+  # volumen anónimo de la imagen, así el host no necesita dependencias instaladas.
+  test:
+    build:
+      context: .
+      target: test
+      args:
+        # Mismo UID/GID que el usuario del host: dist/ se escribe dentro del bind mount y debe
+        # quedar con su propietario, no con root.
+        UID: ${HOST_UID:-1000}
+        GID: ${HOST_GID:-1000}
+    image: semibague-portal:test
+    profiles: ['tools']
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: test
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_NAME: ${DB_NAME:-semibague_dev}
+      DB_USER: semibague_app
+      DB_MIGRATION_USER: semibague_migrator
+      DB_SSL: disable
+      SECRETS_DIR: /run/secrets
+      STORAGE_DIR: /tmp/semibague-test
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - ./storage/secretos:/run/secrets:ro
+
+volumes:
+  db-data:
+  storage:

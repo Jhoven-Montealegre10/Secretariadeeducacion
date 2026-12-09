@@ -10,3 +10,9 @@ test-results/
 *.tsbuildinfo
 coverage/
 .scannerwork/
+
+# Variantes personales de Docker: no se versionan. Los base (Dockerfile, docker-compose.yml,
+# .dockerignore) y el Makefile SÍ se versionan: son el entorno de desarrollo reproducible.
+Dockerfile.*
+docker-compose.*.yml
+.dockerignore.*

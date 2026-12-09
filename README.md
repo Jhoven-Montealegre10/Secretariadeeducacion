@@ -108,6 +108,25 @@ npm run dev        # http://localhost:3000
 En Windows (PowerShell) use `npm.cmd` si la política de ejecución bloquea `npm`. La guía
 [`docs/CALIDAD-Y-PRUEBAS.md`](docs/CALIDAD-Y-PRUEBAS.md) explica cómo preparar el entorno en Windows y en VS Code.
 
+## Entorno de desarrollo con Docker
+
+Alternativa a la instalación local: PostgreSQL y el portal corren en contenedores y en el host solo se necesitan
+Docker (con Compose) y `make`. **No es el despliegue de producción** (ver `docs/DESPLIEGUE.md`).
+
+```bash
+make init            # secretos de desarrollo en storage/secretos, base, migraciones, datos iniciales y app
+make create-admin    # primer administrador (interactivo)
+make test-unit       # pruebas en contenedor (también: make test-integration, make check)
+make down            # detener; make clean borra además la base y los archivos de desarrollo
+```
+
+- El portal queda en `http://localhost:3000`. Los puertos se publican solo en `127.0.0.1`: en un VPS, Docker abre
+  los puertos publicados saltándose el firewall. Para verlo desde otro equipo use un túnel SSH
+  (`ssh -L 3000:127.0.0.1:3000 usuario@servidor`).
+- Los secretos se generan en `storage/secretos` (fuera de Git y fuera de la imagen) y llegan a los contenedores
+  como archivos de solo lectura.
+- Las variantes personales (`Dockerfile.*`, `docker-compose.*.yml`, `.dockerignore.*`) no se versionan.
+
 ## Pruebas
 
 Las pruebas de integración necesitan un PostgreSQL **exclusivo para pruebas**. Crean una base temporal y la eliminan

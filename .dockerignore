@@ -1,0 +1,32 @@
+# Contexto de construcción mínimo.
+#
+# CRÍTICO: storage/ contiene los secretos de desarrollo y los archivos subidos. Si entrara en
+# el contexto, quedaría horneado en la imagen. Nunca debe copiarse.
+
+node_modules
+dist
+coverage
+test-results
+storage
+.git
+.github
+.vscode
+.vscode-test
+
+# Configuración local (nunca en la imagen).
+.env
+.env.*
+!.env.example
+
+# Documentación y artefactos que no usa el runtime.
+docs
+*.md
+!package.json
+*.log
+*.tsbuildinfo
+
+# Archivos del propio entorno local.
+Dockerfile
+docker-compose.yml
+.dockerignore
+Makefile
