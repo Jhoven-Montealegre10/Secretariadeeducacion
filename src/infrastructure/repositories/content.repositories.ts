@@ -618,14 +618,23 @@ export class DocumentRepository {
 
 // ---------------------------------------------------------------- Instituciones
 
+/**
+ * Tope de filas del directorio público de instituciones. El catálogo oficial es pequeño (decenas de
+ * instituciones y sedes), pero ninguna consulta pública debe poder devolver una cantidad ilimitada.
+ */
+export const MAX_INSTITUCIONES = 1000;
+
 @Injectable()
 export class InstitutionRepository {
   constructor(private readonly db: Db) {}
 
   async list(q = ''): Promise<Array<{ id: number; nombre: string; zona: string }>> {
-    if (!q) return this.db.rows('SELECT id, nombre, zona FROM instituciones ORDER BY nombre');
+    if (!q) return this.db.rows('SELECT id, nombre, zona FROM instituciones ORDER BY nombre LIMIT $1', [MAX_INSTITUCIONES]);
     const p = likePattern(q);
-    return this.db.rows("SELECT id, nombre, zona FROM instituciones WHERE nombre ILIKE $1 ESCAPE '\\' OR zona ILIKE $1 ESCAPE '\\' ORDER BY nombre", [p]);
+    return this.db.rows("SELECT id, nombre, zona FROM instituciones WHERE nombre ILIKE $1 ESCAPE '\\' OR zona ILIKE $1 ESCAPE '\\' ORDER BY nombre LIMIT $2", [
+      p,
+      MAX_INSTITUCIONES,
+    ]);
   }
 
   async create(nombre: string, zona: string): Promise<number> {

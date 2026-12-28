@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import request from 'supertest';
+import { RoleRepository } from '../../src/infrastructure/repositories/identity.repositories';
+import { InstitutionRepository, MAX_INSTITUCIONES } from '../../src/infrastructure/repositories/content.repositories';
 import { createHarness, pngBuffer, type Agent, type Harness } from '../support/harness';
 
 let h: Harness;
@@ -272,5 +274,36 @@ describe('Sliders', () => {
       assert.match((await pub().get(`/${ubicacion.split(':')[1]}`)).text, new RegExp(`Hola ${ubicacion}`));
     }
     assert.equal((await h.call(adminAgent, 'post', '/api/v1/sliders', { nombre: 'Malo', ubicacion: 'pagina:../../x' })).status, 422);
+  });
+});
+
+describe('Vista previa: permiso exigido en el guard', () => {
+  test('una cuenta del panel sin pages.read ni news.read recibe 403 en las vistas previas', async () => {
+    const roles = h.get(RoleRepository);
+    const rolId = await roles.create({ slug: 'solo-medios', nombre: 'Solo medios', descripcion: 'Prueba de vista previa' });
+    await roles.setPermissions(rolId, ['dashboard.access', 'media.read']);
+    const agent = await h.login(await h.createUser({ email: 'medios@example.gov.co', rol: 'solo-medios' }));
+    for (const ruta of ['/admin/vista-previa/paginas/1', '/admin/vista-previa/noticias/1']) {
+      const res = await agent.get(ruta).set('Accept', 'application/json');
+      assert.equal(res.status, 403, ruta);
+    }
+    // Con el permiso, la vista previa sigue funcionando (sin romper el panel).
+    const list = await h.call(editorAgent, 'get', '/api/v1/paginas');
+    assert.equal((await editorAgent.get(`/admin/vista-previa/paginas/${list.body.data[0].id}`)).status, 200);
+  });
+});
+
+describe('Directorio de instituciones', () => {
+  test('la consulta nunca devuelve más del tope de filas, con o sin búsqueda', async () => {
+    const extra = MAX_INSTITUCIONES + 5;
+    await h.db.run("INSERT INTO instituciones (nombre, zona) SELECT 'IE Carga ' || g, 'Urbana' FROM generate_series(1, $1::int) g", [extra]);
+    try {
+      const repo = h.get(InstitutionRepository);
+      assert.equal((await repo.list()).length, MAX_INSTITUCIONES);
+      assert.equal((await repo.list('IE Carga')).length, MAX_INSTITUCIONES);
+      assert.equal((await repo.list('IE Carga 77')).length, 11); // 77 y 770..779
+    } finally {
+      await h.db.run("DELETE FROM instituciones WHERE nombre LIKE 'IE Carga %'");
+    }
   });
 });

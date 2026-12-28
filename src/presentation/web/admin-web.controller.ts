@@ -46,8 +46,11 @@ export class AdminWebController {
     res.render('admin/auth', { title: 'Definir contraseña', vista: 'restablecer' });
   }
 
-  /** Vista previa protegida de páginas en borrador (no indexable, sin caché). */
-  @WebRoute('get', '/admin/vista-previa/paginas/:id', { auth: 'public' })
+  /**
+   * Vista previa protegida de páginas en borrador (no indexable, sin caché).
+   * El permiso se exige en el guard global (como en la API) y otra vez en el servicio: defensa en profundidad.
+   */
+  @WebRoute('get', '/admin/vista-previa/paginas/:id', { auth: 'pages.read' })
   async previewPage(@Req() req: AppRequest, @Res() res: Response) {
     privateHtml(res);
     authorize(req.actor, 'pages.read');
@@ -63,7 +66,7 @@ export class AdminWebController {
     });
   }
 
-  @WebRoute('get', '/admin/vista-previa/noticias/:id', { auth: 'public' })
+  @WebRoute('get', '/admin/vista-previa/noticias/:id', { auth: 'news.read' })
   async previewNews(@Req() req: AppRequest, @Res() res: Response) {
     privateHtml(res);
     authorize(req.actor, 'news.read');

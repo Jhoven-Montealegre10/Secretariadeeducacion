@@ -46,6 +46,19 @@ describe('Visitante (sin sesión)', () => {
     assert.equal((await srv().get('/api/v1/sistema/metricas').set('Accept', 'application/json')).status, 401);
   });
 
+  test('las rutas del panel que no exigen permiso en el guard son solo las de ingreso, el armazón y la documentación', () => {
+    // Una ruta /admin "pública" depende de que su controlador revise el acceso; la lista se mantiene cerrada a propósito.
+    const publicAdmin = ROUTES.filter((r) => r.path.startsWith('/admin') && r.auth === 'public')
+      .map((r) => r.path)
+      .sort();
+    assert.deepEqual(publicAdmin, ['/admin', '/admin/api-docs', '/admin/login', '/admin/restablecer', '/admin/{*rest}']);
+    const previews = ROUTES.filter((r) => r.path.startsWith('/admin/vista-previa'));
+    assert.deepEqual(previews.map((r) => [r.path, r.auth]).sort(), [
+      ['/admin/vista-previa/noticias/:id', 'news.read'],
+      ['/admin/vista-previa/paginas/:id', 'pages.read'],
+    ]);
+  });
+
   test('la salud no revela información sensible', async () => {
     const res = await request(h.app.getHttpServer()).get('/health/ready');
     assert.deepEqual(Object.keys(res.body), ['estado']);

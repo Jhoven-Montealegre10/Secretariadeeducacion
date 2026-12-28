@@ -236,3 +236,62 @@ observaciones de diseño. Ninguno era crítico explotable. Todos se corrigieron 
 
 La observación O-1 (la cuenta de aplicación puede borrar usuarios) es intencional: el panel permite eliminar usuarios
 y la autorización se exige en el guard y en el servicio. El mínimo privilegio en la base es por tabla.
+
+## 12. Auditoría AppSec con el OWASP Top 10 (2026-12-28)
+
+Revisión completa del código con seis frentes: secretos, control de acceso, inyecciones y validación, abuso (DoS y
+fuerza bruta), configuración web y API, y dependencias. No apareció ningún hallazgo crítico ni ninguna vulnerabilidad
+explotable desde internet sin sesión. Lo encontrado se corrigió con su prueba:
+
+| ID | Severidad | Hallazgo | Corrección | Verificación |
+|---|---|---|---|---|
+| B-1 | Alta (según `npm audit`); impacto real medio | `sanitize-html` 2.18.1: evasión del filtro con atributos SMIL (GHSA-8g6g-w2rq-xcmc). `domutils` 4.0.2 (vía `htmlparser2`): seis avisos de consumo de CPU o desbordamiento de pila con HTML muy anidado. Con la lista blanca del portal (sin SVG ni SMIL) la evasión no era aprovechable; el anidamiento sí era alcanzable por un editor autenticado | `sanitize-html` 2.19.0 y `@types/sanitize-html` 2.16.2; `domutils` 4.1.2 | `npm audit`: 0 vulnerabilidades; cargas de XSS conocidas probadas contra el sanitizador |
+| B-2 | Alta (según `npm audit`); impacto real bajo | `es-toolkit` 1.52.0 (vía `@nestjs/swagger`): inyección de código en `compat.template` (GHSA-mc5p-3gj7-h877). El portal no le pasa datos del usuario | `@nestjs/swagger` 12.2.0 (trae `es-toolkit` 1.53.2) y `swagger-ui-dist` 5.36.0 | `npm run openapi:check`: contrato sin cambios (70 + 6 operaciones) |
+| B-3 | Baja (defensa en profundidad) | Las vistas previas `/admin/vista-previa/*` estaban declaradas `auth: 'public'` en el guard y dependían de que el controlador comprobara el permiso. El acceso estaba bien protegido, pero un cambio futuro del controlador podía abrirlas | El guard exige `pages.read` o `news.read` (y `dashboard.access`) y el servicio lo vuelve a comprobar | `authorization.test.ts`: las rutas `/admin` que el guard deja pasar sin permiso forman una lista cerrada (ingreso, armazón y documentación). `content.test.ts`: una cuenta sin el permiso recibe 403. Comprobado que falla si se revierte |
+| B-4 | Baja | El directorio público de instituciones (`/api/v1/public/instituciones` y bloque de Comunidad) no tenía un tope de filas | Tope `MAX_INSTITUCIONES` = 1000 en la consulta, con y sin búsqueda | `content.test.ts` con 1005 filas; comprobado que falla sin el tope |
+| B-5 | Baja (defensa en profundidad) | El editor de texto del panel cargaba el contenido con `innerHTML`. El servidor ya lo sanitizaba y la CSP bloquea scripts en línea | El contenido se analiza en un documento inerte (`DOMParser`) y solo se copian las etiquetas y enlaces de la lista blanca; SVG, MathML y similares se descartan con su contenido | Chromium: `onerror`, `javascript:`, `<svg onload>`, `<script>` y `onclick` no se ejecutan ni se copian; E2E y aceptación (editar noticias y páginas) pasan |
+
+Comprobado sin hallazgos, con la evidencia revisada:
+
+- **Secretos:** no hay credenciales en el código, la documentación ni el historial de Git. `.env` y `.env.*` están en
+  `.gitignore`, y solo se versiona `.env.example`, que no tiene valores. El frontend no tiene claves (no usa
+  `VITE_`/`NEXT_PUBLIC_`). En producción los secretos se leen de archivos y el portal no arranca si encuentra uno en
+  el entorno.
+- **Control de acceso:**
+  - Denegación por defecto: el guard rechaza cualquier ruta sin declaración. Hay 97 rutas revisadas una por una; las
+    privadas exigen sesión, segundo factor, `dashboard.access` y el permiso concreto.
+  - Las comprobaciones se repiten en cada servicio.
+  - No hay IDOR: los recursos del panel son de la institución y no de cada usuario, y el acceso va por permiso. La
+    consulta de PQRSD exige radicado y documento, y tiene límite de peticiones.
+  - No hay escalada de privilegios: solo se asignan roles y permisos que la persona ya tiene, y nadie puede cambiar
+    su propio rol.
+  - No hay BaaS, así que RLS no aplica; la base usa una cuenta de aplicación sin superusuario.
+- **Contraseñas y sesiones:**
+  - Las contraseñas se guardan con Argon2id.
+  - La cookie es `__Host-`, `HttpOnly`, `Secure` y `SameSite=Strict`, y vence por inactividad y por tiempo absoluto.
+  - La sesión se regenera al iniciar sesión y el actor se revalida contra la base en cada petición.
+  - El token de restablecimiento viaja en el fragmento de la URL y es de un solo uso.
+- **Inyección:** todo el SQL va parametrizado (`$1…`). Las columnas de orden y agrupación salen de listas blancas y
+  `ILIKE` escapa los comodines.
+- **XSS:** las vistas EJS escapan con `<%= %>`. Solo el HTML enriquecido usa `<%- %>`, y se sanitiza al guardar y al
+  mostrar. La CSP es estricta: `script-src 'self'`, sin `unsafe-inline` para scripts.
+- **Validación:** Zod en params, query y body, con longitudes y formatos. El contrato de salida se valida en todos los
+  entornos.
+- **Abuso:**
+  - Hay un limitador de borde antes de cualquier trabajo, con Redis opcional.
+  - Los límites de login, MFA, recuperación, PQRSD, consulta y cargas se guardan en PostgreSQL. También hay bloqueo
+    por cuenta.
+  - La paginación es obligatoria, con un máximo de 100 por página y 10 000 páginas.
+  - El JSON tiene un límite de 1 MB global y uno propio por ruta; los formularios, 20 KB.
+  - Las cargas se validan por firma binaria y extensión, con tamaño máximo por tipo, número de archivos y límite de
+    píxeles. Las imágenes se vuelven a codificar.
+  - Contra conexiones lentas hay tiempos máximos (`headersTimeout` y `requestTimeout`).
+- **Configuración:**
+  - CORS solo para la API pública de lectura, con orígenes declarados, sin `*` y sin credenciales.
+  - Helmet con CSP, HSTS en producción, `X-Frame-Options`/`frame-ancestors 'none'`, `nosniff` y `Referrer-Policy`.
+  - Los errores al cliente solo llevan código, mensaje y ID de solicitud, nunca trazas ni SQL. La salud solo devuelve
+    `{ estado }`.
+  - La documentación completa de la API exige sesión del panel.
+
+Pendiente fuera del código: ver la lista de verificación manual de la sección 6 y `DESPLIEGUE.md` (WAF o CDN, TLS
+hacia PostgreSQL, gestor de secretos, ClamAV, Redis en el servidor y prueba de restauración de respaldos).
