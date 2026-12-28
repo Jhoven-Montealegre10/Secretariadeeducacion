@@ -1,5 +1,6 @@
 # Integración continua: calidad estática, pruebas unitarias y de integración contra PostgreSQL real,
-# contrato OpenAPI, auditoría de dependencias y pruebas E2E en Chromium, Firefox y WebKit.
+# contrato OpenAPI, auditoría de dependencias, pruebas E2E en Chromium, Firefox y WebKit, y el entorno Docker
+# de desarrollo construido y probado con make.
 # Credenciales: no hay ninguna en este archivo. El servidor PostgreSQL de PRUEBAS es un contenedor efímero que solo
 # escucha en el runner; arranca con trust y un paso le asigna al superusuario una contraseña aleatoria y exige SCRAM.
 # Las contraseñas de los roles también se generan al azar en cada ejecución.
@@ -97,6 +98,43 @@ jobs:
       - name: Contrato OpenAPI sincronizado
         run: npm run openapi:check
       - run: npm audit --omit=dev
+
+  # El entorno Docker de desarrollo se construye y se prueba en CADA cambio, con los mismos comandos que usa el
+  # equipo (make): si un cambio de código o de dependencias lo deja desactualizado o roto, la CI falla.
+  # Los secretos son de desarrollo, se generan en el runner y nunca salen de él.
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configuración de Compose válida
+        run: docker compose --profile tools config --quiet
+      - name: Primera instalación (make init)
+        run: make init
+      - name: El portal responde y aplica las reglas de acceso
+        run: |
+          curl -fsS http://127.0.0.1:3000/health/ready
+          curl -fsS -o /dev/null http://127.0.0.1:3000/
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/admin)" = 302
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/v1/usuarios)" = 401
+      - name: Puertos publicados solo en 127.0.0.1
+        run: |
+          docker compose port app 3000 | grep -q '^127\.0\.0\.1:'
+          docker compose port db 5432 | grep -q '^127\.0\.0\.1:'
+      - name: La imagen del portal no lleva secretos, código fuente ni .env, y no corre como root
+        run: |
+          docker run --rm --entrypoint sh semibague-portal:local -c \
+            'test ! -e /app/src && test ! -e /app/storage && test ! -e /app/.env && test ! -e /app/test && test "$(id -u)" != 0'
+      - name: Repetir make up es seguro (reconstruye solo si hay cambios y conserva los datos)
+        run: make up
+      - name: Pruebas dentro de Docker
+        run: |
+          make check
+          make test-unit
+          make test-integration
+      - name: Registros de los contenedores si algo falla
+        if: failure()
+        run: docker compose --profile tools logs --no-color --tail=200
 
   e2e:
     needs: verificar

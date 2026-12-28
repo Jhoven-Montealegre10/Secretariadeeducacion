@@ -116,9 +116,15 @@ Docker (con Compose) y `make`. **No es el despliegue de producción** (ver `docs
 ```bash
 make init            # secretos de desarrollo en storage/secretos, base, migraciones, datos iniciales y app
 make create-admin    # primer administrador (interactivo)
+make actualizar      # tras cada cambio en main: git pull, reconstruir, migrar y reiniciar (conserva los datos)
 make test-unit       # pruebas en contenedor (también: make test-integration, make check)
 make down            # detener; make clean borra además la base y los archivos de desarrollo
 ```
+
+- **Siempre al día:** `make up` reconstruye la imagen si cambió el código o las dependencias (con la caché de
+  Docker tarda segundos si no hubo cambios) y aplica las migraciones pendientes antes de arrancar el portal. Las
+  pruebas (`make test-unit`, `make test-integration`, `make check`) también usan la imagen actual. La CI construye y
+  prueba este entorno con `make` en cada cambio (job `docker`).
 
 - El portal queda en `http://localhost:3000`. Los puertos se publican solo en `127.0.0.1`: en un VPS, Docker abre
   los puertos publicados saltándose el firewall. Para verlo desde otro equipo use un túnel SSH
